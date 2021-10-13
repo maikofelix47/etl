@@ -29,14 +29,13 @@ create temporary table flat_defaulters_0 (encounter_id int, primary key (encount
 	t1.encounter_type
 
 from flat_hiv_summary_v15b t1
-where next_encounter_datetime_hiv is null #and rtc_date <= date_sub(now(),interval 90 day)
-#	and if(rtc_date,date_add(rtc_date,interval 90 day),date_add(t1.encounter_datetime,interval 180 day)) <= now()
+where next_clinical_datetime_hiv is null 
 	and if(rtc_date,rtc_date,date_add(t1.encounter_datetime,interval 90 day)) < now()
 	and death_date is null
-	and encounter_type not in (110,116)
+	and next_encounter_type_hiv not in (110,116)
 	and out_of_care is null
 	and transfer_out is null
-    and is_clinical_encounter IN (1)
+  and is_clinical_encounter = 1
 );
 
 drop table if exists universal_ids;
