@@ -1,5 +1,5 @@
 DELIMITER $$
-CREATE  PROCEDURE `generate_flat_diabetes_and_hypertention_summary`(IN query_type varchar(50), IN queue_number int,
+CREATE PROCEDURE `generate_flat_diabetes_and_hypertention_summary`(IN query_type varchar(50), IN queue_number int,
                                                                IN queue_size int, IN cycle_size int)
 BEGIN
                     set @primary_table := "flat_diabetes_and_hypertention_summary";
@@ -20,10 +20,13 @@ CREATE TABLE IF NOT EXISTS flat_diabetes_and_hypertention_summary (
     encounter_id INT,
     encounter_type INT,
     is_clinical_encounter SMALLINT,
+    rtc_date DATE,
     encounter_datetime DATETIME,
     next_encounter_datetime DATETIME,
     next_clinical_encounter_datetime DATETIME,
     ncd_visit_type SMALLINT,
+    enrollment_date DATE,
+    primary_diagnosis_at_enrollment INT,
     has_diabetes SMALLINT,
     diabetes_diagnosis_date DATE,
     diabetes_status INT,
@@ -53,13 +56,16 @@ CREATE TABLE IF NOT EXISTS flat_diabetes_and_hypertention_summary (
     insulin_start_date DATETIME,
     insulin_end_date DATETIME,
     on_ogla_meds SMALLINT,
-    hba1c decimal,
+    hba1c DECIMAL,
     hba1c_date DATE,
     on_exercise SMALLINT,
     on_diet SMALLINT,
     on_antihypertensives SMALLINT,
     systolic INT,
     diastolic INT,
+    weight INT,
+    height INT,
+    bmi decimal(10,2),
     PRIMARY KEY encounter_id (encounter_id),
     INDEX person_date (person_id , encounter_datetime),
     INDEX encounter_type (encounter_type),
@@ -122,19 +128,19 @@ CREATE TABLE IF NOT EXISTS flat_diabetes_and_hypertention_summary (
                         
 						drop table if exists flat_diabetes_and_hypertention_summary_obs;
                         
-CREATE  TABLE IF NOT EXISTS flat_diabetes_and_hypertention_summary_obs (
-    person_id int,
-    visit_id int,
-    encounter_id int,
-    encounter_datetime datetime,
-    encounter_type int,
-    location_id int,
-    obs varchar(700),
-    obs_datetimes datetime,
-    orders int,
-    lab_obs varchar(300),
-    test_datetime datetime,
-    index person_id(person_id)
+CREATE TABLE IF NOT EXISTS flat_diabetes_and_hypertention_summary_obs (
+    person_id INT,
+    visit_id INT,
+    encounter_id INT,
+    encounter_datetime DATETIME,
+    encounter_type INT,
+    location_id INT,
+    obs VARCHAR(700),
+    obs_datetimes DATETIME,
+    orders INT,
+    lab_obs VARCHAR(300),
+    test_datetime DATETIME,
+    INDEX person_id (person_id)
 );
                         
 insert into flat_diabetes_and_hypertention_summary_obs (SELECT t1.person_id,
@@ -153,9 +159,9 @@ insert into flat_diabetes_and_hypertention_summary_obs (SELECT t1.person_id,
         JOIN
     flat_diabetes_and_hypertention_summary_build_queue__0 t0 ON (t1.person_id = t0.person_id)
 WHERE
-    t1.encounter_type IN (324 , 325, 326));
+    t1.encounter_type IN (96,54,55,324,325,326,313));
     
-    SELECT CONCAT('Adding labs information');
+SELECT CONCAT('Adding labs information');
     
 
 
@@ -204,8 +210,8 @@ insert into flat_diabetes_and_hypertention_summary_obs
 
 
                         
-drop temporary table if exists flat_diabetes_and_hypertention_summary_1;
-CREATE temporary TABLE flat_diabetes_and_hypertention_summary_1 (
+drop table if exists flat_diabetes_and_hypertention_summary_1;
+CREATE TABLE flat_diabetes_and_hypertention_summary_1 (
     INDEX encounter_id (encounter_id),
     INDEX person_id (person_id)
 ) (SELECT t1.person_id,
@@ -214,7 +220,7 @@ CREATE temporary TABLE flat_diabetes_and_hypertention_summary_1 (
     t1.encounter_id,
     t1.encounter_type,
     CASE
-     WHEN t1.encounter_type in (324,325,326) then 1
+     WHEN t1.encounter_type in (96,54,55,324,325,326) then 1
      ELSE NULL
     END AS is_clinical_encounter,
     t1.encounter_datetime,
@@ -279,54 +285,29 @@ CREATE temporary TABLE flat_diabetes_and_hypertention_summary_1 (
         AND neuropathies.diagnosis_coded in (6636)
         AND neuropathies.voided = 0));
         
-SELECT CONCAT('Creating flat_diabetes_and_hypertention_summary_next_0');
 
-	 set @prev_id = -1;
-	 set @cur_id = -1;
-	 set @prev_encounter_date = null;
-	 set @cur_encounter_date = null;
-
-	drop  table if exists etl.flat_diabetes_and_hypertention_summary_next_0;
-	CREATE TABLE etl.flat_diabetes_and_hypertention_summary_next_0 (
-    SELECT @prev_id:=@cur_id AS prev_id,
-    @cur_id:=t.person_id AS cur_id,
-    CASE
-        WHEN @prev_id = @cur_id THEN @prev_encounter_date:=@cur_encounter_date
-        ELSE @prev_encounter_date:=NULL
-    END AS next_clinical_encounter_datetime,
-    @cur_encounter_date:=t.encounter_datetime AS cur_encounter_datetime,
-    t.* FROM
-    flat_diabetes_and_hypertention_summary_1 t
-    where t.encounter_type in (324,325,326)
-ORDER BY t.encounter_datetime DESC);
     
-    alter table etl.flat_diabetes_and_hypertention_summary_next_0 drop prev_id, drop cur_id;
+SELECT CONCAT('Creating flat_diabetes_and_hypertention_summary_next : Add next clinical encounter datetime values');
     
-    
-     set @prev_id = -1;
-	 set @cur_id = -1;
-	 set @prev_encounter_date = null;
-	 set @cur_encounter_date = null;
-    
-    SELECT CONCAT('Creating flat_diabetes_and_hypertention_summary_next : Add next clinical encounter datetime values');
-    
-    drop  table if exists etl.flat_diabetes_and_hypertention_summary_next;
-	CREATE TABLE etl.flat_diabetes_and_hypertention_summary_next (
-    SELECT @prev_id:=@cur_id AS prev_id,
-    @cur_id:=t.person_id AS cur_id,
-    CASE
-        WHEN @prev_id = @cur_id THEN @prev_encounter_date:=@cur_encounter_date
-        ELSE @prev_encounter_date:=NULL
-    END AS next_encounter_datetime,
-    @cur_encounter_date:=t.encounter_datetime AS cur_encounter_datetime,
-    t.* ,
-    n.next_clinical_encounter_datetime
+    drop  temporary table if exists etl.flat_diabetes_and_hypertention_summary_next;
+	CREATE temporary TABLE etl.flat_diabetes_and_hypertention_summary_next (
+    SELECT
+    LEAD(encounter_datetime) OVER (
+        PARTITION BY person_id 
+        ORDER BY encounter_datetime
+    ) AS next_encounter_datetime,
+    (
+        SELECT MIN(fd2.encounter_datetime)
+        FROM  flat_diabetes_and_hypertention_summary_1 fd2
+        WHERE fd2.person_id = t.person_id
+          AND fd2.encounter_datetime > t.encounter_datetime
+          AND fd2.is_clinical_encounter = 1
+    ) AS next_clinical_encounter_datetime,
+    t.*
     FROM
     flat_diabetes_and_hypertention_summary_1 t
-    left join etl.flat_diabetes_and_hypertention_summary_next_0 n using (encounter_id)
-ORDER BY t.encounter_datetime DESC);
-
- alter table etl.flat_diabetes_and_hypertention_summary_next drop prev_id, drop cur_id;
+ORDER BY t.person_id,t.encounter_datetime DESC);
+    
     
     # Lag values
     
@@ -357,15 +338,40 @@ ORDER BY t.encounter_datetime DESC);
      set @co_morbid_diagnosis_date:=null;
      set @co_morbid_type:=null;
      set @diabetes_diagnosis_date:=null;
+     set @enrollment_date:= null;
+     set @primary_diagnosis_at_enrollment:=null;
+     set @weight:=null;
+     set @height:=null;
+     set @bmi:=null;
+     set @systolic :=null;
+     set @diastolic:=null;
+     set @rtc_date:=null;
     
     drop  table if exists etl.flat_diabetes_and_hypertention_summary_lag;
 	CREATE TABLE etl.flat_diabetes_and_hypertention_summary_lag (SELECT @prev_id:=@cur_id AS prev_id,
     @cur_id:=t.person_id AS cur_id,
     CASE
+        WHEN t.obs REGEXP '!!7287=(7281|7282)!!' AND @enrollment_date IS NULL THEN @enrollment_date:=t.encounter_datetime
+        WHEN t.obs REGEXP '!!7288=(7285|7286)!!' AND @enrollment_date IS NULL THEN @enrollment_date:=t.encounter_datetime
+        WHEN @prev_id = @cur_id THEN @enrollment_date
+        ELSE @enrollment_date:=NULL
+    END AS enrollment_date,
+    CASE
+     WHEN t.obs REGEXP '!!7287=(7281|7282)!!' AND ed.diagnosis_coded IS NOT NULL AND @primary_diagnosis_at_enrollment is null then @primary_diagnosis_at_enrollment:=ed.diagnosis_coded
+     WHEN t.obs REGEXP '!!7288=(7285|7286)!!' AND ed.diagnosis_coded IS NOT NULL AND @primary_diagnosis_at_enrollment is null then @primary_diagnosis_at_enrollment:=ed.diagnosis_coded
+     WHEN @prev_id = @cur_id THEN @primary_diagnosis_at_enrollment
+	 ELSE @primary_diagnosis_at_enrollment:=NULL
+    END AS primary_diagnosis_at_enrollment,
+    CASE
         WHEN t.obs REGEXP '!!11679=175!!' THEN @has_diabetes:=1
         WHEN @prev_id = @cur_id THEN @has_diabetes
         ELSE @has_diabetes:=NULL
     END AS has_diabetes,
+    CASE
+        WHEN t.obs REGEXP '!!5096=' THEN @rtc_date:=etl.GetValues(t.obs,5096)
+        WHEN @prev_id = @cur_id THEN @rtc_date
+        ELSE @rtc_date:=NULL
+    END AS rtc_date,
     CASE
         WHEN t.obs REGEXP '!!11679=175!!' AND t.obs REGEXP '!!11098=!!' THEN @diabetes_diagnosis_date:=etl.GetValues(t.obs, 11098)
         WHEN t.obs REGEXP '!!11679=175!!' AND t.obs NOT REGEXP '!!11098=!!'  AND t.obs REGEXP '!!7287=7281!!' THEN @diabetes_diagnosis_date:=t.encounter_datetime
@@ -395,6 +401,7 @@ ORDER BY t.encounter_datetime DESC);
     END AS diabetes_mellitus_type,
     CASE
         WHEN t.obs REGEXP '!!11679=903!!' THEN @has_htn:=1
+		WHEN t.obs REGEXP '!!2332=903!!' THEN @has_htn:=1
         WHEN @prev_id = @cur_id THEN @has_htn
         ELSE @has_htn:=NULL
     END AS has_htn,
@@ -482,8 +489,16 @@ ORDER BY t.encounter_datetime DESC);
      ELSE @on_diet:=null
     END as on_diet,
     0 as on_antihypertensives,
-    0 as systolic,
-    0 as  diastolic,
+	CASE
+        WHEN t.obs REGEXP '!!5085=' THEN @systolic:=etl.GetValues(t.obs,5085)
+        WHEN @prev_id = @cur_id THEN @systolic
+        ELSE @systolic:=NULL
+    END AS systolic,
+    CASE
+        WHEN t.obs REGEXP '!!5086=' THEN @diastolic:=etl.GetValues(t.obs,5086)
+        WHEN @prev_id = @cur_id THEN @diastolic
+        ELSE @diastolic:=NULL
+    END AS diastolic,
     CASE
         WHEN t.obs REGEXP '!!11679=10239!!' THEN @is_co_morbid:=1
         WHEN @prev_id = @cur_id THEN @is_co_morbid
@@ -501,8 +516,24 @@ ORDER BY t.encounter_datetime DESC);
         WHEN @prev_id = @cur_id THEN @co_morbid_diagnosis_date
         ELSE @co_morbid_diagnosis_date:=NULL
     END AS co_morbid_diagnosis_date,
+    CASE
+        WHEN t.obs REGEXP '!!5089=' THEN @weight:=etl.GetValues(t.obs, 5089)
+        WHEN @prev_id = @cur_id THEN @weight
+        ELSE @weight:=NULL
+    END AS weight,
+    CASE
+        WHEN t.obs REGEXP '!!5090=' THEN @height:=etl.GetValues(t.obs,5090)
+        WHEN @prev_id = @cur_id THEN @height
+        ELSE @height:=NULL
+    END AS height,
+    CASE
+        WHEN t.obs REGEXP '!!1342=' THEN @bmi:=etl.GetValues(t.obs,1342)
+        WHEN @prev_id = @cur_id THEN @bmi
+        ELSE @bmi:=NULL
+    END AS bmi,
     t.* FROM
     flat_diabetes_and_hypertention_summary_next t
+    left JOIN amrs.encounter_diagnosis ed on (t.encounter_id = ed.encounter_id and ed.dx_rank = 2 and ed.voided = 0)
 ORDER BY t.encounter_datetime);
                         
 SELECT 
@@ -524,10 +555,13 @@ INTO @new_encounter_rows FROM
 								encounter_id,
 								encounter_type,
                                 is_clinical_encounter,
+                                rtc_date,
 								encounter_datetime,
                                 next_encounter_datetime,
                                 next_clinical_encounter_datetime,
                                 ncd_visit_type,
+                                enrollment_date,
+                                primary_diagnosis_at_enrollment,
                                 has_diabetes,
                                 diabetes_diagnosis_date,
                                 diabetes_status,
@@ -563,7 +597,10 @@ INTO @new_encounter_rows FROM
                                 on_diet,
 								on_antihypertensives,
 								systolic,
-								diastolic
+								diastolic,
+                                weight,
+                                height,
+                                bmi
                         from flat_diabetes_and_hypertention_summary_lag);');
 
 						PREPARE s1 from @dyn_sql; 
@@ -632,10 +669,13 @@ SELECT
 								encounter_id,
 								encounter_type,
                                 is_clinical_encounter,
+                                rtc_date,
 								encounter_datetime,
                                 next_encounter_datetime,
                                 next_clinical_encounter_datetime,
                                 ncd_visit_type,
+                                enrollment_date,
+                                primary_diagnosis_at_enrollment,
                                 has_diabetes,
                                 diabetes_diagnosis_date,
                                 diabetes_status,
@@ -671,7 +711,10 @@ SELECT
                                 on_diet,
                                 on_antihypertensives,
 								systolic,
-								diastolic
+								diastolic,
+                                weight,
+                                height,
+                                bmi
                             from ',@write_table,');');
                         PREPARE s1 from @dyn_sql; 
                         EXECUTE s1; 

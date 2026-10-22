@@ -1,11 +1,10 @@
 DELIMITER $$
-CREATE  PROCEDURE `generate_monthly_diabetes_and_hypertention_report`(IN query_type varchar(50), IN queue_number int, IN queue_size int, IN cycle_size int)
+CREATE PROCEDURE `generate_monthly_diabetes_and_hypertention_report`(IN query_type varchar(50), IN queue_number int, IN queue_size int, IN cycle_size int)
 BEGIN
 set @start = now();
 			set @table_version = "monthly_diabetes_and_hypertention_report_v1.0";
 			set @last_date_created = (select max(date_created) from etl.flat_diabetes_and_hypertention_summary);
-
-DROP TABLE IF EXISTS monthly_diabetes_and_hypertention_report;          
+DROP TABLE IF exists monthly_diabetes_and_hypertention_report;
 CREATE TABLE IF NOT EXISTS monthly_diabetes_and_hypertention_report (
     date_created TIMESTAMP DEFAULT CURRENT_TIMESTAMP ON UPDATE CURRENT_TIMESTAMP NOT NULL,
     diabetes_and_hypertention_id BIGINT,
@@ -16,6 +15,7 @@ CREATE TABLE IF NOT EXISTS monthly_diabetes_and_hypertention_report (
     birthdate DATE,
     gender VARCHAR(1),
     encounter_date DATE,
+    rtc_date DATE,
     location_id INT,
     location_uuid VARCHAR(100),
     facility VARCHAR(200),
@@ -24,19 +24,23 @@ CREATE TABLE IF NOT EXISTS monthly_diabetes_and_hypertention_report (
     sub_county VARCHAR(200),
     encounter_type INT,
     cumulative_in_care SMALLINT,
-    newly_diagnosed_diabetes_this_month smallint,
-    ncd_visit_type int,
-    diabetes_status int,
-    diabetes_mellitus_type int,
+    revisit_this_month SMALLINT,
+    newly_diagnosed_diabetes_this_month SMALLINT,
+    diabetes_diagnosis_date DATE,
+    ncd_visit_type INT,
+    enrollment_date DATE,
+    primary_diagnosis_at_enrollment INT,
+    diabetes_status INT,
+    diabetes_mellitus_type INT,
     cumulative_htn_patient SMALLINT,
-    has_htn smallint,
+    has_htn SMALLINT,
     htn_diagnosis_date DATE,
-    newly_diagnosed_htn_this_month smallint,
+    newly_diagnosed_htn_this_month SMALLINT,
     htn_type INT,
     htn_stage INT,
     is_co_morbid SMALLINT,
     co_morbid_diagnosis_date DATE,
-    newly_diagnosed_co_morbid_this_month smallint,
+    newly_diagnosed_co_morbid_this_month SMALLINT,
     co_morbid_type INT,
     stroke_diagnosis SMALLINT,
     ischemic_heart_disease_diagnosis SMALLINT,
@@ -48,16 +52,19 @@ CREATE TABLE IF NOT EXISTS monthly_diabetes_and_hypertention_report (
     screened_for_tb_this_month SMALLINT,
     tb_screening_status INT,
     covered_by_shif SMALLINT,
-    on_insulin_this_month smallint,
-    on_ogla_meds_this_month smallint,
-    done_hba1c_this_month smallint,
-    hba1c decimal,
+    on_insulin_this_month SMALLINT,
+    on_ogla_meds_this_month SMALLINT,
+    done_hba1c_this_month SMALLINT,
+    hba1c DECIMAL,
     hba1c_date DATE,
-    on_exercise smallint,
-    on_diet smallint,
-    on_antihypertensives_this_month smallint,
-    systolic int,
-    diastolic int,
+    on_exercise SMALLINT,
+    on_diet SMALLINT,
+    on_antihypertensives_this_month SMALLINT,
+    systolic INT,
+    diastolic INT,
+    weight decimal,
+    height decimal,
+    bmi decimal,
     PRIMARY KEY diabetes_and_hypertention_id (diabetes_and_hypertention_id),
     INDEX person_enc_date (person_id , encounter_date),
     INDEX person_report_date (person_id , endDate),
@@ -139,89 +146,122 @@ CREATE TABLE IF NOT EXISTS monthly_diabetes_and_hypertention_report_sync_queue (
                 set @status = null;
                 
                 drop  table if exists monthly_diabetes_and_hypertention_report_0;
-				create  table monthly_diabetes_and_hypertention_report_0
-				(select 
-					concat(date_format(t1.endDate,"%Y%m"),q.person_id) as diabetes_and_hypertention_id,
-					t1.endDate,
-                    fd.encounter_id,
-					fd.person_id,
-					p.uuid as person_uuid,
-					p.birthdate,
-					p.gender,
-					fd.encounter_datetime as encounter_date,
-					fd.location_id,
-					l.uuid as location_uuid,
-                    l.name as facility,
-					la.value_reference as mfl_code,
-					l.county_district as county,
-					l.state_province as sub_county,
-					fd.encounter_type,
-                    fd.diabetes_status,
-                    1 as cumulative_in_care,
-                    case
-                      when fd.has_diabetes = 1 AND fd.diabetes_diagnosis_date between date_format(endDate,"%Y-%m-01")  and endDate then 1
-                      else 0
-                    end as newly_diagnosed_diabetes_this_month,
-                    fd.ncd_visit_type,
-                    fd.diabetes_mellitus_type,
-                    fd.has_htn as cumulative_htn_patient,
-                    fd.has_htn,
-                    fd.htn_diagnosis_date,
-                    case
-                      when fd.has_htn = 1 AND fd.htn_diagnosis_date between date_format(endDate,"%Y-%m-01")  and endDate then 1
-                      else 0
-                    end as newly_diagnosed_htn_this_month,
-                    fd.htn_type	,
-					fd.htn_stage,
-					fd.is_co_morbid,
-                    fd.co_morbid_diagnosis_date,
-                     case
-                      when fd.is_co_morbid = 1 AND fd.co_morbid_type = 1154 AND fd.co_morbid_diagnosis_date between date_format(endDate,"%Y-%m-01")  and endDate then 1
-                      else 0
-                    end as newly_diagnosed_co_morbid_this_month,
-					fd.co_morbid_type,
-					fd.stroke_diagnosis,
-					fd.ischemic_heart_disease_diagnosis,
-					fd.heart_failure_diagnosis,
-					fd.has_neuropathies,
-                    case
-                      when fd.diabetic_foot_screening_date between date_format(endDate,"%Y-%m-01")  and endDate then 1
-                      else 0
-                    end as screened_for_diabetic_foot_this_month,
-					fd.has_diabetic_foot,
-					fd.amputation_due_to_diabetic_foot,
-                    case
-                      when fd.tb_screening_date between date_format(endDate,"%Y-%m-01")  and endDate then 1
-                      else 0
-                    end as screened_for_tb_this_month,
-					fd.tb_screening_status,
-					fd.covered_by_shif,
-                    fd.on_insulin AS on_insulin_this_month,
-                    fd.on_ogla_meds as on_ogla_meds_this_month,
-                    case
-                     when fd.hba1c_date between date_format(endDate,"%Y-%m-01")  and endDate then 1
-					 else 0
-                    end as done_hba1c_this_month,
-                    fd.hba1c,
-                    fd.hba1c_date,
-                    fd.on_exercise,
-                    fd.on_diet,
-                    fd.on_antihypertensives as on_antihypertensive_this_month,
-                    fd.systolic,
-                    fd.diastolic
-					from etl.dates t1
-					join etl.flat_diabetes_and_hypertention_summary fd
-                    join amrs.location l on (l.location_id = fd.location_id)
-                    left join amrs.location_attribute la on (la.location_id = l.location_id AND la.attribute_type_id = 2 AND la.voided = 0)
-					join amrs.person p on (p.person_id = fd.person_id)
-					join etl.monthly_diabetes_and_hypertention_report_build_queue__0 q on (q.person_id = fd.person_id)
-					where  
-                            fd.encounter_datetime < date_add(t1.endDate, interval 1 day)
-							and (fd.next_clinical_encounter_datetime is null or fd.next_clinical_encounter_datetime >= date_add(t1.endDate, interval 1 day) )
-							and t1.endDate between '2025-01-01' and date_add(now(),interval 2 year)
-                            AND fd.is_clinical_encounter  = 1
-					order by person_id, endDate
-				);
+				CREATE TABLE monthly_diabetes_and_hypertention_report_0 (SELECT CONCAT(DATE_FORMAT(t1.endDate, '%Y%m'),
+            q.person_id) AS diabetes_and_hypertention_id,
+    t1.endDate,
+    fd.encounter_id,
+    fd.person_id,
+    p.uuid AS person_uuid,
+    p.birthdate,
+    p.gender,
+    fd.encounter_datetime AS encounter_date,
+    fd.rtc_date,
+    fd.location_id,
+    l.uuid AS location_uuid,
+    l.name AS facility,
+    la.value_reference AS mfl_code,
+    l.county_district AS county,
+    l.state_province AS sub_county,
+    fd.encounter_type,
+    fd.diabetes_status,
+    1 AS cumulative_in_care,
+    CASE
+      WHEN fd.rtc_date > t1.endDate THEN 1
+      WHEN fd.rtc_date>= t1.endDate AND fd.rtc_date <= t1.endDate THEN 1
+      WHEN DATEDIFF(DATE_FORMAT(t1.endDate, '%Y-%m-01'),fd.rtc_date) <= 30 THEN 1
+      ELSE null
+    END AS revisit_this_month,
+    CASE
+        WHEN
+            fd.has_diabetes = 1
+                AND fd.diabetes_diagnosis_date BETWEEN DATE_FORMAT(endDate, '%Y-%m-01') AND endDate
+        THEN
+            1
+        ELSE 0
+    END AS newly_diagnosed_diabetes_this_month,
+    fd.diabetes_diagnosis_date,
+    fd.ncd_visit_type,
+    fd.enrollment_date,
+    fd.primary_diagnosis_at_enrollment,
+    fd.diabetes_mellitus_type,
+    fd.has_htn AS cumulative_htn_patient,
+    fd.has_htn,
+    fd.htn_diagnosis_date,
+    CASE
+        WHEN
+            fd.has_htn = 1
+                AND fd.htn_diagnosis_date BETWEEN DATE_FORMAT(endDate, '%Y-%m-01') AND endDate
+        THEN
+            1
+        ELSE 0
+    END AS newly_diagnosed_htn_this_month,
+    fd.htn_type,
+    fd.htn_stage,
+    fd.is_co_morbid,
+    fd.co_morbid_diagnosis_date,
+    CASE
+        WHEN
+            fd.is_co_morbid = 1
+                AND fd.co_morbid_type = 1154
+                AND fd.co_morbid_diagnosis_date BETWEEN DATE_FORMAT(endDate, '%Y-%m-01') AND endDate
+        THEN
+            1
+        ELSE 0
+    END AS newly_diagnosed_co_morbid_this_month,
+    fd.co_morbid_type,
+    fd.stroke_diagnosis,
+    fd.ischemic_heart_disease_diagnosis,
+    fd.heart_failure_diagnosis,
+    fd.has_neuropathies,
+    CASE
+        WHEN fd.diabetic_foot_screening_date BETWEEN DATE_FORMAT(endDate, '%Y-%m-01') AND endDate THEN 1
+        ELSE 0
+    END AS screened_for_diabetic_foot_this_month,
+    fd.has_diabetic_foot,
+    fd.amputation_due_to_diabetic_foot,
+    CASE
+        WHEN fd.tb_screening_date BETWEEN DATE_FORMAT(endDate, '%Y-%m-01') AND endDate THEN 1
+        ELSE 0
+    END AS screened_for_tb_this_month,
+    fd.tb_screening_status,
+    fd.covered_by_shif,
+    fd.on_insulin AS on_insulin_this_month,
+    fd.on_ogla_meds AS on_ogla_meds_this_month,
+    CASE
+        WHEN fd.hba1c_date BETWEEN DATE_FORMAT(endDate, '%Y-%m-01') AND endDate THEN 1
+        ELSE 0
+    END AS done_hba1c_this_month,
+    fd.hba1c,
+    fd.hba1c_date,
+    fd.on_exercise,
+    fd.on_diet,
+    fd.on_antihypertensives AS on_antihypertensive_this_month,
+    fd.systolic,
+    fd.diastolic ,
+    fd.weight,
+    fd.height,
+    fd.bmi
+    FROM
+    etl.dates t1
+        JOIN
+    etl.flat_diabetes_and_hypertention_summary fd
+        JOIN
+    amrs.location l ON (l.location_id = fd.location_id)
+        LEFT JOIN
+    amrs.location_attribute la ON (la.location_id = l.location_id
+        AND la.attribute_type_id = 2
+        AND la.voided = 0)
+        JOIN
+    amrs.person p ON (p.person_id = fd.person_id)
+        JOIN
+    etl.monthly_diabetes_and_hypertention_report_build_queue__0 q ON (q.person_id = fd.person_id)
+WHERE
+    fd.encounter_datetime < DATE_ADD(t1.endDate, INTERVAL 1 DAY)
+        AND (fd.next_clinical_encounter_datetime IS NULL
+        OR fd.next_clinical_encounter_datetime >= DATE_ADD(t1.endDate, INTERVAL 1 DAY))
+        AND t1.endDate BETWEEN '2000-01-01' AND DATE_ADD(NOW(), INTERVAL 2 YEAR)
+        AND fd.is_clinical_encounter = 1
+ORDER BY person_id , endDate);
                 
                
 
@@ -243,6 +283,7 @@ FROM
 					birthdate,
 					gender,
 					encounter_date,
+                    rtc_date,
 					location_id,
 					location_uuid,
 					facility,
@@ -251,8 +292,12 @@ FROM
 					sub_county,
 					encounter_type,
                     cumulative_in_care,
+                    revisit_this_month,
                     newly_diagnosed_diabetes_this_month,
+                    diabetes_diagnosis_date,
                     ncd_visit_type,
+                    enrollment_date,
+                    primary_diagnosis_at_enrollment,
                     diabetes_status,
                     diabetes_mellitus_type,
                     cumulative_htn_patient,
@@ -284,7 +329,10 @@ FROM
                     on_diet,
 					on_antihypertensive_this_month,
                     systolic,
-                    diastolic
+                    diastolic,
+                    weight,
+                    height,
+                    bmi
 					from monthly_diabetes_and_hypertention_report_0 t1
 				);
                 
